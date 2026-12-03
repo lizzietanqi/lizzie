@@ -79,68 +79,11 @@ const MAT_G = ["", "+", "=", "#", "X", "%", "#", "#"].map((c) => (c ? g(c) : 0))
 const LEAF_G = [..."&%#@*%&"].map(g);
 const GRASS_G = [..."',.\";:"].map(g);
 const FALL_G = [..."',`."].map(g);
-const SHIM_G = [..."*+.'`:-"].map(g);
 const G = { dot: g("."), star: g("*"), plus: g("+"), at: g("@"), hash: g("#"), tilde: g("~"), dash: g("-"), pipe: g("|"), o: g("o"), eq: g("="), under: g("_"), colon: g(":"), pct: g("%"), slash: g("/"), back: g("\\"), v: g("v"), w: g("w"), caret: g("^"), space: g(" ") };
 
 type Leaf = { x: number; y: number; vx: number; vy: number; ground: number; c: RGB; ph: number };
 type Drop = { x: number; y: number; s: number };
 type Lamp = { x: number; top: number };
-
-// ---------------------------------------------------------------- cursor trail
-// What the pointer leaves behind depends on the time of day, the season and the
-// weather. Each kind of particle is a "part"; a trail is one or two parts.
-type Spark = { x: number; y: number; vx: number; vy: number; age: number; life: number; c: RGB; ph: number; p: Part };
-type Part = {
-  per: number;              // particles per cell the pointer moves
-  idle?: number;            // particles per second around a pointer that is resting
-  life: [number, number];   // seconds
-  grav: number;             // rows/s² (negative floats up)
-  drag: number;
-  wob: number;              // side-to-side sway, cells/s
-  spread: number;           // random starting speed
-  glow: number;             // light spilled onto the cells around it
-  lit: boolean;             // shines by itself (true) or only seen by daylight
-  fly?: boolean;            // wanders off on its own (butterflies)
-  size: number;             // radius in cells
-  shrink?: boolean;         // gets smaller as it fades
-  tumble?: number;          // turns over as it falls (leaves, petals), turns/s
-  pulse?: boolean;          // breathes in and out (fireflies)
-  shimmer?: number;         // keeps twinkling, changing glyph and brightness this many times a second
-  cols: RGB[];
-  glyph: (s: Spark, t: number) => number;
-  tint?: (s: Spark) => RGB;
-};
-const byAge = (chars: string) => { const a = [...chars].map(g); return (s: Spark) => a[Math.min(a.length - 1, Math.floor((s.age / s.life) * a.length))]; };
-const spin = (chars: string, rate: number) => { const a = [...chars].map(g); return (s: Spark, t: number) => a[Math.floor(s.ph * 3 + t * rate) % a.length]; };
-const twinkle = (on: string, off: string) => (s: Spark, t: number) => (Math.sin(t * 7 + s.ph * 3) > 0.1 ? g(on) : g(off));
-const lerp3 = (a: RGB, b: RGB, c: RGB, k: number): RGB => (k < 0.5 ? mix(a, b, k * 2) : mix(b, c, k * 2 - 1));
-
-const P: Record<string, Part> = {
-  firefly: { shimmer: 4, size: 0.96, pulse: true, per: 0.18, idle: 1.2, life: [1, 1.8], grav: -0.6, drag: 3, wob: 0.8, spread: 0.8, glow: 0.4, lit: true,
-    cols: [[.8, 1, .35], [1, .92, .4], [.65, 1, .55]], glyph: twinkle("*", ".") },
-  stardust: { shimmer: 10, size: 0.84, shrink: true, per: 0.375, life: [0.5, 1], grav: 0.8, drag: 4, wob: 0.2, spread: 0.6, glow: 0.3, lit: true,
-    cols: [[1, 1, 1], [.75, .85, 1], [1, .88, .55]], glyph: byAge("*+'.") },
-  ember: { shimmer: 8, size: 1.08, shrink: true, per: 0.375, life: [0.5, 1], grav: -2.5, drag: 3, wob: 0.6, spread: 0.6, glow: 0.35, lit: true,
-    cols: [[1, .8, .35]], glyph: byAge("*+'."), tint: (s) => lerp3([1, .85, .4], [1, .35, .15], [.5, .2, .55], s.age / s.life) },
-  mote: { shimmer: 6, size: 0.96, shrink: true, per: 0.3, idle: 0.6, life: [0.7, 1.3], grav: -1, drag: 3, wob: 0.4, spread: 0.6, glow: 0.3, lit: true,
-    cols: [[1, .66, .45], [1, .5, .7], [1, .84, .4]], glyph: byAge("o*..") },
-  petal: { size: 1.08, tumble: 0.6, per: 0.225, life: [0.9, 1.6], grav: 2, drag: 3, wob: 0.8, spread: 0.6, glow: 0, lit: false,
-    cols: [[1, .75, .85]], glyph: spin("'`.,", 2) },
-  leaf: { size: 1.2, tumble: 0.5, per: 0.18, life: [0.9, 1.6], grav: 2.5, drag: 3, wob: 1, spread: 0.6, glow: 0, lit: false,
-    cols: [[.85, .45, .15]], glyph: spin("&',`", 2) },
-  butterfly: { size: 0, per: 0.045, idle: 0.12, life: [1.6, 2.4], grav: -0.4, drag: 2, wob: 0, spread: 2, glow: 0, lit: false, fly: true,
-    cols: [[1, .85, .2], [1, .55, .15], [.4, .8, 1], [.97, .97, .97], [.9, .5, .9]], glyph: (s, t) => (Math.sin(t * 16 + s.ph) > 0 ? g("w") : g("v")) },
-  pollen: { shimmer: 7, size: 0.48, per: 0.225, life: [0.4, 0.8], grav: -0.3, drag: 4, wob: 0.3, spread: 0.4, glow: 0.1, lit: false,
-    cols: [[1, .95, .35], [.7, 1, .35], [1, .8, .3]], glyph: byAge("*..") },
-  glitter: { shimmer: 10, size: 0.6, pulse: true, per: 0.33, life: [0.4, 0.9], grav: 0.8, drag: 4, wob: 0.2, spread: 0.6, glow: 0.15, lit: false,
-    cols: [[1, .85, .45], [.95, .75, .35], [1, .95, .7]], glyph: twinkle("*", ".") },
-  snowflake: { shimmer: 5, size: 0.84, per: 0.27, life: [0.9, 1.6], grav: 1, drag: 3, wob: 0.6, spread: 0.6, glow: 0.1, lit: true,
-    cols: [[1, 1, 1], [.85, .92, 1]], glyph: (s) => g(s.ph < 2 ? "*" : s.ph < 4 ? "+" : ".") },
-  droplet: { size: 0.72, shrink: true, per: 0.3, life: [0.35, 0.6], grav: 20, drag: 1, wob: 0, spread: 0.4, glow: 0, lit: true,
-    cols: [[.55, .7, .95], [.7, .82, 1]], glyph: byAge("o,.") },
-};
-const PETALS_DEFAULT: RGB[] = [[1, .75, .85], [1, .9, .95]];
-const LEAVES_DEFAULT: RGB[] = [[.85, .45, .15], [.75, .25, .12], [.9, .7, .2], [.55, .35, .18]];
 
 const PREVIEW_AT: Record<Phase, (s: { rise: number; noon: number; set: number }) => number> = {
   dawn: (s) => s.rise + 12 * 60000,
@@ -163,9 +106,12 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
   let cloudF = new Float32Array(0), cW = 0, cH = 0, frameNo = 0;
   let trees: Tree[] = [], lamps: Lamp[] = [];
   let leaves: Leaf[] = [], drops: Drop[] = [];
-  let sparks: Spark[] = [], cwDev = 1, chDev = 1;
-  const ptr = { x: 0, y: 0, fx: 0, fy: 0, on: false, idle: 9, burst: 0, glow: 0 };
-  const carry = new Map<Part, number>();
+  let cwDev = 1, chDev = 1;
+  const ptr = { x: 0, y: 0, fx: 0, fy: 0, on: false, burst: 0 };
+  // things the pointer disturbs: tree crowns, the water, birds
+  const ruffle = new Map<Tree, { e: number; x: number; y: number }>();
+  let ripples: { x: number; y: number; age: number; big: boolean }[] = [], rippleAcc = 0;
+  const shyS = new Map<number, { ox: number; oy: number; s: number }>();
   let city = CITIES[0], cityIndex = 0, tzOff = tzOffsetMin(city.tz, Date.now()), tzCheck = 0;
   let timeMode: TimeMode = "live";
   let weather: WeatherState = { kind: "clear", cloud: 0.2, wind: 8, intensity: 0.6, snowDepth: 0 };
@@ -262,7 +208,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     lamps = [];
     const nL = Math.max(3, Math.round(cols / 55));
     for (let j = 0; j < nL; j++) lamps.push({ x: Math.round(((j + 0.5) / nL) * cols), top: nearRow - Math.round(rows * 0.06) });
-    leaves = [];
+    leaves = []; ruffle.clear(); ripples = [];
   }
 
   function resize() {
@@ -284,7 +230,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     R.setup(cols, rows, cw, ch);
     rgb = new Float32Array(n * 3); gl = new Uint8Array(n); out = new Uint8Array(n * 4);
     cW = Math.ceil(cols / 3) + 2; cH = Math.ceil(baseRow / 3) + 2; cloudF = new Float32Array(cW * cH);
-    drops = []; sparks = [];
+    drops = [];
     buildCity();
   }
 
@@ -301,6 +247,9 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       if (p >= 1) tween = null;
     }
     const vnow = Date.now() + offset;
+    // how far the pointer moved since the last frame (in cell widths)
+    const pOn = ptr.on && !reduced;
+    const pdx = ptr.x - ptr.fx, pdy = ptr.y - ptr.fy, pMove = pOn ? Math.hypot(pdx, pdy * cellA) : 0;
     if (t0 - tzCheck > 60000) { tzOff = tzOffsetMin(city.tz, Date.now()); tzCheck = t0; }
     const sk = skyAt(vnow, city.lat, city.lon);
     const sun = sk.sun, moon = sk.moon, alt = sun.alt, morning = sun.H < 0;
@@ -471,6 +420,18 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     }
 
     // ---------------- trees
+    // a pointer moving through a crown ruffles it; the ruffle dies down over a second or two
+    for (const tr of trees) {
+      let st = ruffle.get(tr);
+      if (pMove > 0.05) {
+        const dx = (ptr.x - tr.cx) / (tr.r * cellA * 1.15), dy = (ptr.y - tr.cy) / (tr.r * 1.15);
+        if (dx * dx + dy * dy < 1) {
+          if (!st) { st = { e: 0, x: 0, y: 0 }; ruffle.set(tr, st); }
+          st.e = Math.min(1, st.e + pMove * 0.07); st.x = ptr.x; st.y = ptr.y;
+        }
+      }
+      if (st) { st.e *= Math.exp(-dt * 2); if (st.e < 0.01) ruffle.delete(tr); }
+    }
     const bark = (kind: TreeKind): RGB => kind === "eucalyptus" ? [.78, .74, .66] : kind === "palm" ? [.5, .4, .28] : kind === "sakura" ? [.3, .2, .2] : [.3, .23, .17];
     const drawTree = (tr: Tree) => {
       const f = F(tr.kind);
@@ -491,10 +452,20 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         set(i, c, tr.wg[k]);
       }
       // foliage
+      const st = ruffle.get(tr), rr = tr.r * 0.8;
       for (let k = 0; k < tr.fi.length; k++) {
         const h = tr.fh[k];
         const blossom = h < f.bloom;
-        const nn = tr.fn[k] + 0.07 * Math.sin(t * 2.2 + h * 40) * windAmp * (tr.layer === 2 ? 1 : 0.4);
+        let i = tr.fi[k], jx = 0;
+        let nn = tr.fn[k] + 0.07 * Math.sin(t * 2.2 + h * 40) * windAmp * (tr.layer === 2 ? 1 : 0.4);
+        if (st) {
+          // near the pointer, leaves flicker in and out and jostle sideways
+          const local = st.e * Math.exp(-1.5 * ((((i % cols) - st.x) / (rr * cellA)) ** 2 + ((Math.floor(i / cols) - st.y) / rr) ** 2));
+          if (local > 0.03) {
+            nn += local * 0.45 * Math.sin(t * 23 + h * 90);
+            jx = Math.round(local * 1.8 * Math.sin(t * 19 + h * 50));
+          }
+        }
         if (!blossom && nn > f.dens) continue;
         const h2 = (h * 7.13) % 1, h3 = (h * 13.7) % 1;
         let c: RGB = blossom ? f.bloomC : h2 < f.turn ? f.autumn[Math.floor(h3 * f.autumn.length)] : scale(f.leaf, 0.85 + 0.3 * h3);
@@ -505,8 +476,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         if (snowCover > 0 && fy < -0.1 && h3 > 1 - snowCover * 0.85) c = scale([.93, .95, 1], amb);
         if (haze) c = mix(c, skyH, haze);
         if (fogK > 0) c = mix(c, fogC, fogK);
-        let i = tr.fi[k];
-        if (shiftX) { const x = (i % cols) + shiftX; if (x < 0 || x >= cols) continue; i += shiftX; }
+        if (shiftX + jx) { const x = (i % cols) + shiftX + jx; if (x < 0 || x >= cols) continue; i += shiftX + jx; }
         set(i, c, blossom ? (h3 < 0.5 ? G.o : G.star) : tr.kind === "palm" ? (fx < 0 ? G.back : G.slash) : LEAF_G[Math.floor(h3 * LEAF_G.length)]);
       }
     };
@@ -537,6 +507,38 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         const f2 = Math.max(fog * 0.8, mist * (1 - depth * 0.6));
         if (f2 > 0) col = mix(col, fogC, clamp(f2));
         set(i, col, gg >= 0 ? gg : air(col));
+      }
+    }
+
+    // ripples where the pointer crosses the water
+    if (pOn && ptr.y >= baseRow && ptr.y < nearRow) {
+      rippleAcc += pMove;
+      if (ptr.burst) { ripples.push({ x: ptr.x, y: ptr.y, age: 0, big: true }); rippleAcc = 0; }
+      else if (rippleAcc > 8 && ripples.length < 12) { ripples.push({ x: ptr.x, y: ptr.y, age: 0, big: false }); rippleAcc = 0; }
+    }
+    for (let j = ripples.length - 1; j >= 0; j--) {
+      const rp = ripples[j], life = rp.big ? 2.4 : 1.7;
+      rp.age += dt;
+      if (rp.age >= life) { ripples.splice(j, 1); continue; }
+      const p = rp.age / life, a = Math.pow(1 - p, 1.4) * (rp.big ? 0.6 : 0.42);
+      const rx = 1 + rp.age * (rp.big ? 11 : 8), ry = Math.max(0.6, (rx / cellA) * 0.35);  // flattened by perspective
+      const rings = rp.big ? 2 : 1;
+      for (let y = Math.max(baseRow, Math.floor(rp.y - ry - 1)); y <= Math.min(nearRow - 1, Math.ceil(rp.y + ry + 1)); y++) {
+        for (let x = Math.max(0, Math.floor(rp.x - rx - 1)); x <= Math.min(cols - 1, Math.ceil(rp.x + rx + 1)); x++) {
+          const ex = (x - rp.x) / rx, ey = (y - rp.y) / ry, nd = Math.hypot(ex, ey);
+          const o = (y * cols + x) * 3;
+          for (let q = 0; q < rings; q++) {
+            const e = Math.abs(nd - (1 - q * 0.45)) * rx;     // distance from this ring, in cells
+            if (e < 0.8) {
+              const k = a * (1 - e / 0.8) * (q ? 0.6 : 1);
+              rgb[o] += (0.9 - rgb[o]) * k; rgb[o + 1] += (0.94 - rgb[o + 1]) * k; rgb[o + 2] += (1 - rgb[o + 2]) * k;
+              const hh = hash(x * 3 + Math.floor(t * 6), y);
+              gl[y * cols + x] = Math.abs(ex) > 0.93 ? (ex < 0 ? GI["("] : GI[")"]) : hh < 0.5 ? G.dash : hh < 0.8 ? G.tilde : G.dot;
+            } else if (!q && nd < 1 && e < 2.2) {
+              const k = 1 - a * 0.35; rgb[o] *= k; rgb[o + 1] *= k; rgb[o + 2] *= k;   // a darker trough inside the crest
+            }
+          }
+        }
       }
     }
 
@@ -633,21 +635,37 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       art.forEach((line, r) => [...line].forEach((ch, q) => { if (ch !== " ") put(x + q, y + r, GI[ch], c); }));
     const birdC = mix(sil, [.05, .05, .08], 0.5);
     const calm = !wet && wk !== "snow";
-    const bird = (x: number, y: number, ph: number, c: RGB) => sprite(x - 1, y, [Math.sin(ph) > 0 ? "\\v/" : "_v_"], c);
+    // birds near the pointer flap harder and veer up and away, then drift back
+    const bird = (id: number, x: number, y: number, ph: number, c: RGB) => {
+      let st = shyS.get(id);
+      if (!st) { st = { ox: 0, oy: 0, s: 0 }; shyS.set(id, st); }
+      let scared = 0;
+      if (pOn) {
+        const dx = x + st.ox - ptr.x, dy = (y + st.oy - ptr.y) * cellA, d = Math.hypot(dx, dy) || 1, R = 18;
+        if (d < R) {
+          scared = 1 - d / R;
+          st.ox += (dx / d) * scared * 60 * dt;
+          st.oy += ((dy / d) * scared * 60 / cellA - scared * 14) * dt;
+        }
+      }
+      if (!scared) { const back = Math.exp(-dt * 0.35); st.ox *= back; st.oy *= back; }
+      st.s = Math.max(scared, st.s * Math.exp(-dt * 1.2));
+      sprite(x + st.ox - 1, y + st.oy, [Math.sin(ph + st.s * t * 28) > 0 ? "\\v/" : "_v_"], c);
+    };
 
     if (calm && phase === "dawn") {
       const p = (t / 32) % 1, lx = (p * 1.4 - 0.2) * cols, ly = rows * (0.22 + 0.02 * Math.sin(t * 0.7));
-      for (let b = 0; b < 11; b++) { const k = Math.ceil(b / 2), side = b % 2 ? 1 : -1; bird(lx - k * 4, ly + side * k * 1.3, t * 9 + b, birdC); }
+      for (let b = 0; b < 11; b++) { const k = Math.ceil(b / 2), side = b % 2 ? 1 : -1; bird(100 + b, lx - k * 4, ly + side * k * 1.3, t * 9 + b, birdC); }
     }
     if (calm && phase === "day") {
       for (let b = 0; b < 5; b++) {
         const bx = (((t * 0.016 + b * 0.27) % 1.3) - 0.15) * cols, by = rows * (0.14 + 0.08 * b / 5 + 0.03 * Math.sin(t * 0.4 + b * 2));
-        bird(bx, by, t * 6 + b * 3, mix(birdC, [.95, .95, .95], 0.55));
+        bird(200 + b, bx, by, t * 6 + b * 3, mix(birdC, [.95, .95, .95], 0.55));
       }
     }
     if (calm && phase === "dusk") {
       const p = (t / 40) % 1, fx = (1.2 - p * 1.4) * cols, fy = rows * (0.28 + 0.04 * Math.sin(t * 0.3));
-      for (let b = 0; b < 22; b++) bird(fx + (fbm(b * 1.7, t * 0.15) - 0.5) * 50, fy + (fbm(b * 2.3 + 9, t * 0.15) - 0.5) * 16, t * 10 + b, birdC);
+      for (let b = 0; b < 22; b++) bird(300 + b, fx + (fbm(b * 1.7, t * 0.15) - 0.5) * 50, fy + (fbm(b * 2.3 + 9, t * 0.15) - 0.5) * 16, t * 10 + b, birdC);
     }
     if (phase === "night" && starVis > 0.4) {
       const cyc = 13, p = (t % cyc) / cyc, sd = Math.floor(t / cyc);
@@ -691,6 +709,33 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         leaves.push({ x: i % cols, y: Math.floor(i / cols), vx: (Math.random() - 0.3) * 2 + windAmp * 3, vy: rows * (0.03 + Math.random() * 0.04), ground: Math.min(rows - 1, Math.max(tr.base - 2, nearRow + promH) + Math.random() * 8), c: f.fallC[Math.floor(Math.random() * f.fallC.length)], ph: Math.random() * 6.28 });
       }
     }
+    // leaves (or petals, or snow) shaken loose where the pointer ruffles a crown
+    for (const [tr, st] of ruffle) {
+      if (st.e < 0.05 || !tr.fi.length) continue;
+      const f = F(tr.kind);
+      const bare = f.dens < 0.12 && f.bloom < 0.1;
+      if (bare && snowCover < 0.2) continue;
+      const stiff = tr.kind === "palm" || tr.kind === "pine" || tr.kind === "cypress" || tr.kind === "evergreen" ? 0.35 : 1;
+      let spawn = st.e * (pMove > 0.05 ? 26 : 4) * stiff * (tr.layer === 0 ? 0.3 : 1) * dt;
+      while (spawn > 0 && leaves.length < 500) {
+        if (spawn < 1 && Math.random() > spawn) break;
+        spawn -= 1;
+        let best = tr.fi[0], bd = 1e9;
+        for (let q = 0; q < 6; q++) {
+          const i = tr.fi[Math.floor(Math.random() * tr.fi.length)];
+          const d = ((i % cols) - st.x) ** 2 + ((Math.floor(i / cols) - st.y) * cellA) ** 2;
+          if (d < bd) { bd = d; best = i; }
+        }
+        const c: RGB = bare ? [.93, .95, 1] : Math.random() < f.bloom ? f.bloomC
+          : f.turn > 0.3 || f.fall > 0.05 ? f.fallC[Math.floor(Math.random() * f.fallC.length)] : scale(f.leaf, 0.85 + 0.3 * Math.random());
+        leaves.push({
+          x: best % cols, y: Math.floor(best / cols), vx: (Math.random() - 0.5) * 3 + clamp(pdx / Math.max(dt, 0.01) * 0.04, -3, 3) + windAmp,
+          vy: rows * (0.025 + Math.random() * 0.035),
+          ground: tr.layer === 0 ? tr.base : Math.min(rows - 1, Math.max(tr.base - 2, nearRow + promH) + Math.random() * 8),
+          c, ph: Math.random() * 6.28,
+        });
+      }
+    }
     for (let j = leaves.length - 1; j >= 0; j--) {
       const lf = leaves[j];
       lf.y += lf.vy * dt; lf.x += (lf.vx + Math.sin(t * 2.5 + lf.ph) * 4) * dt;
@@ -717,117 +762,8 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     } else drops.length = 0;
     if (flash > 0.55) for (const [bx, by] of bolt) put(bx, by, [G.back, G.pipe, G.slash][Math.floor(Math.random() * 3)], [.95, .9, 1]);
 
-    // ---------------- cursor trail
-    {
-      // pick what the trail is made of
-      let theme: Part[];
-      if (wet) theme = [P.droplet];
-      else if (wk === "snow" || (season === "winter" && phase !== "night")) theme = [P.snowflake];
-      else if (phase === "night") theme = tropical || season === "summer" ? [P.firefly] : [P.stardust];
-      else if (phase === "dusk") theme = [P.ember];
-      else if (phase === "dawn") theme = [P.mote];
-      else if (season === "spring") {
-        const kinds = [...city.flora.near, ...city.flora.front].map(([k]) => F(k)).filter((f) => f.bloom > 0.1);
-        P.petal.cols = kinds.length ? kinds.flatMap((f) => [f.bloomC, mix(f.bloomC, [1, 1, 1], 0.4)]) : PETALS_DEFAULT;
-        theme = [P.petal];
-      } else if (season === "autumn") {
-        const kinds = [...city.flora.near, ...city.flora.front].map(([k]) => F(k)).filter((f) => f.turn > 0.2);
-        P.leaf.cols = kinds.length ? kinds.flatMap((f) => f.fallC) : LEAVES_DEFAULT;
-        theme = [P.leaf];
-      } else if (city.flora.ground === "sand") theme = [P.glitter];
-      else theme = [P.butterfly, P.pollen];
-
-      const spawn = (p: Part, x: number, y: number) => {
-        if (sparks.length >= 450) return;
-        sparks.push({
-          x, y, p, age: 0, life: p.life[0] + Math.random() * (p.life[1] - p.life[0]), ph: Math.random() * 6.28,
-          vx: (Math.random() - 0.5) * p.spread * 2, vy: (Math.random() - 0.5) * p.spread,
-          c: p.cols[Math.floor(Math.random() * p.cols.length)],
-        });
-      };
-      if (ptr.on && !reduced) {
-        const dx = ptr.x - ptr.fx, dy = ptr.y - ptr.fy, dist = Math.hypot(dx, dy * cellA);
-        for (const p of theme) {
-          let k = (carry.get(p) ?? 0) + dist * p.per + (p.idle ?? 0) * dt + ptr.burst * 6 * Math.max(p.per, 0.3);
-          let made = 0;
-          while (k >= 1 && made < 4) {
-            const u = Math.random();
-            const resting = dist < 0.2;
-            spawn(p, ptr.fx + dx * u + (resting ? (Math.random() - 0.5) * 6 : 0), ptr.fy + dy * u + (resting ? (Math.random() - 0.5) * 3 : 0));
-            k--; made++;
-          }
-          carry.set(p, Math.min(k, 1));
-        }
-        ptr.idle = dist > 0.2 ? 0 : ptr.idle + dt;
-      }
-      ptr.burst = 0; ptr.fx = ptr.x; ptr.fy = ptr.y;
-
-      // a soft light that follows the pointer when the trail glows
-      const glowing = theme[0].glow >= 0.3;
-      ptr.glow += ((ptr.on && glowing ? clamp(1.4 - ptr.idle / 2) : 0) - ptr.glow) * Math.min(1, dt * 4);
-      if (ptr.glow > 0.02) {
-        const gc = theme[0].cols[0], R0 = 6, px = Math.round(ptr.x), py = Math.round(ptr.y);
-        for (let yy = -3; yy <= 3; yy++) for (let xx = -R0; xx <= R0; xx++) {
-          const x = px + xx, y = py + yy;
-          if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
-          const d = Math.hypot(xx / R0, yy / 3);
-          if (d >= 1) continue;
-          const o = (y * cols + x) * 3, k = 0.07 * ptr.glow * (1 - d) * (1 - d) * (0.4 + 0.6 * night);
-          rgb[o] += gc[0] * k; rgb[o + 1] += gc[1] * k; rgb[o + 2] += gc[2] * k;
-        }
-      }
-
-      const halo = (x: number, y: number, c: RGB, k: number) => {
-        for (const [ox, oy, w] of [[-1, 0, 1], [1, 0, 1], [0, -1, 0.7], [0, 1, 0.7], [-2, 0, 0.4], [2, 0, 0.4]]) {
-          const xx = x + ox, yy = y + oy;
-          if (xx < 0 || yy < 0 || xx >= cols || yy >= rows) continue;
-          const o = (yy * cols + xx) * 3, kk = k * w;
-          rgb[o] += c[0] * kk; rgb[o + 1] += c[1] * kk; rgb[o + 2] += c[2] * kk;
-        }
-      };
-      for (let j = sparks.length - 1; j >= 0; j--) {
-        const s = sparks[j], p = s.p;
-        s.age += dt;
-        if (s.age >= s.life || s.x < -3 || s.x > cols + 3 || s.y < -3 || s.y > rows + 3) { sparks[j] = sparks[sparks.length - 1]; sparks.pop(); continue; }
-        s.vy += p.grav * dt;
-        const d = Math.exp(-p.drag * dt); s.vx *= d; s.vy *= d;
-        if (p.fly) { s.vx += Math.sin(t * 1.7 + s.ph * 5) * 3 * dt; s.vy += Math.cos(t * 2.3 + s.ph * 3) * 1.5 * dt; }
-        s.x += (s.vx + Math.sin(t * 3 + s.ph * 2) * p.wob) * dt; s.y += s.vy * dt;
-        const a = 0.95 * Math.pow(1 - s.age / s.life, 1.3) * Math.min(1, s.age * 15);
-        const c0 = p.tint ? p.tint(s) : s.c, c = p.lit ? c0 : scale(c0, 0.3 + 0.7 * light);
-        const x = Math.round(s.x), y = Math.round(s.y);
-        if (!p.size) { // butterfly: a 4x2 sprite that flaps
-          const open = Math.sin(t * 14 + s.ph) > -0.2, body = scale(c, 0.45);
-          const art = open ? ["{\\/}", "{/\\}"] : [" \\/ ", " /\\ "];
-          art.forEach((line, r) => [...line].forEach((ch, q) => { if (ch !== " ") put(x - 2 + q, y + r - 1, GI[ch], ch === "{" || ch === "}" ? c : body, a); }));
-          continue;
-        }
-        // a small pixel blob: the particle's glyph in the middle, denser glyphs around it
-        let rx = p.size * (p.shrink ? 1 - 0.6 * s.age / s.life : 1);
-        if (p.pulse) rx *= 0.55 + 0.6 * Math.max(0, Math.sin(t * 5 + s.ph * 3));
-        if (p.tumble) rx *= Math.max(0.3, Math.abs(Math.cos(t * p.tumble * Math.PI + s.ph)));
-        const ry = Math.max(0.5, p.size / cellA);
-        if (p.glow) halo(x, y, c, p.glow * a * 0.25);
-        const ex = Math.ceil(rx), ey = Math.ceil(ry - 0.5);
-        // shimmering particles re-roll every cell a few times a second, like glints on water
-        const tick = p.shimmer ? Math.floor(t * p.shimmer + s.ph * 7) : 0, seed = Math.floor(s.ph * 1000);
-        for (let yy = -ey; yy <= ey; yy++) for (let xx = -ex; xx <= ex; xx++) {
-          if (!xx && !yy) continue;
-          const d = (xx / (rx + 0.5)) ** 2 + (yy / (ry + 0.5)) ** 2;
-          if (d > 1) continue;
-          if (p.shimmer) {
-            const h = hash(xx * 7 + tick * 31 + seed, yy * 13 + seed);
-            if (h < 0.3) continue;
-            put(x + xx, y + yy, SHIM_G[Math.floor(h * 97) % SHIM_G.length], scale(c, 0.6 + 0.6 * h), a * (1 - 0.35 * d));
-          } else put(x + xx, y + yy, RAMP[Math.round(5 + 4 * (1 - d))], c, a * (1 - 0.45 * d));
-        }
-        const core = mix(c, [1, 1, 1], p.lit ? 0.25 : 0);
-        if (p.shimmer) {
-          const h = hash(tick * 17 + seed, seed);
-          put(x, y, h > 0.55 ? G.star : h > 0.3 ? G.plus : ex ? G.at : G.dot, scale(core, 0.7 + 0.5 * h), a);
-        } else put(x, y, ex ? G.at : p.glyph(s, t), core, a);
-      }
-    }
+    // remember where the pointer was, to measure its movement next frame
+    ptr.burst = 0; ptr.fx = ptr.x; ptr.fy = ptr.y;
 
     // ---------------- hand over to the GPU
     for (let i = 0; i < n; i++) {
