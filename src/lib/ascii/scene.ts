@@ -79,6 +79,7 @@ const MAT_G = ["", "+", "=", "#", "X", "%", "#", "#"].map((c) => (c ? g(c) : 0))
 const LEAF_G = [..."&%#@*%&"].map(g);
 const GRASS_G = [..."',.\";:"].map(g);
 const FALL_G = [..."',`."].map(g);
+const SHIM_G = [..."*+.'`:-"].map(g);
 const G = { dot: g("."), star: g("*"), plus: g("+"), at: g("@"), hash: g("#"), tilde: g("~"), dash: g("-"), pipe: g("|"), o: g("o"), eq: g("="), under: g("_"), colon: g(":"), pct: g("%"), slash: g("/"), back: g("\\"), v: g("v"), w: g("w"), caret: g("^"), space: g(" ") };
 
 type Leaf = { x: number; y: number; vx: number; vy: number; ground: number; c: RGB; ph: number };
@@ -104,6 +105,7 @@ type Part = {
   shrink?: boolean;         // gets smaller as it fades
   tumble?: number;          // turns over as it falls (leaves, petals), turns/s
   pulse?: boolean;          // breathes in and out (fireflies)
+  shimmer?: number;         // keeps twinkling, changing glyph and brightness this many times a second
   cols: RGB[];
   glyph: (s: Spark, t: number) => number;
   tint?: (s: Spark) => RGB;
@@ -114,27 +116,27 @@ const twinkle = (on: string, off: string) => (s: Spark, t: number) => (Math.sin(
 const lerp3 = (a: RGB, b: RGB, c: RGB, k: number): RGB => (k < 0.5 ? mix(a, b, k * 2) : mix(b, c, k * 2 - 1));
 
 const P: Record<string, Part> = {
-  firefly: { size: 1, pulse: true, per: 0.3, idle: 3, life: [1.2, 2.6], grav: -1.5, drag: 1.2, wob: 3, spread: 3, glow: 0.6, lit: true,
+  firefly: { shimmer: 4, size: 0.96, pulse: true, per: 0.18, idle: 1.2, life: [1, 1.8], grav: -0.6, drag: 3, wob: 0.8, spread: 0.8, glow: 0.4, lit: true,
     cols: [[.8, 1, .35], [1, .92, .4], [.65, 1, .55]], glyph: twinkle("*", ".") },
-  stardust: { size: 0.9, shrink: true, per: 0.7, life: [0.7, 1.5], grav: 2, drag: 2, wob: 0.6, spread: 2.5, glow: 0.4, lit: true,
+  stardust: { shimmer: 10, size: 0.84, shrink: true, per: 0.375, life: [0.5, 1], grav: 0.8, drag: 4, wob: 0.2, spread: 0.6, glow: 0.3, lit: true,
     cols: [[1, 1, 1], [.75, .85, 1], [1, .88, .55]], glyph: byAge("*+'.") },
-  ember: { size: 1.5, shrink: true, per: 0.8, life: [0.6, 1.3], grav: -9, drag: 1.2, wob: 2.5, spread: 3, glow: 0.55, lit: true,
+  ember: { shimmer: 8, size: 1.08, shrink: true, per: 0.375, life: [0.5, 1], grav: -2.5, drag: 3, wob: 0.6, spread: 0.6, glow: 0.35, lit: true,
     cols: [[1, .8, .35]], glyph: byAge("*+'."), tint: (s) => lerp3([1, .85, .4], [1, .35, .15], [.5, .2, .55], s.age / s.life) },
-  mote: { size: 1.2, shrink: true, per: 0.5, idle: 1.5, life: [1, 2], grav: -3, drag: 2, wob: 1.5, spread: 2, glow: 0.45, lit: true,
+  mote: { shimmer: 6, size: 0.96, shrink: true, per: 0.3, idle: 0.6, life: [0.7, 1.3], grav: -1, drag: 3, wob: 0.4, spread: 0.6, glow: 0.3, lit: true,
     cols: [[1, .66, .45], [1, .5, .7], [1, .84, .4]], glyph: byAge("o*..") },
-  petal: { size: 1.2, tumble: 1.3, per: 0.45, life: [1.6, 2.8], grav: 6, drag: 2.5, wob: 5, spread: 3, glow: 0, lit: false,
-    cols: [[1, .75, .85]], glyph: spin("'`.,", 5) },
-  leaf: { size: 1.6, tumble: 0.9, per: 0.4, life: [1.6, 3], grav: 8, drag: 2, wob: 6, spread: 3, glow: 0, lit: false,
-    cols: [[.85, .45, .15]], glyph: spin("&',`", 4) },
-  butterfly: { size: 0, per: 0.12, idle: 0.4, life: [2.4, 4], grav: -1.5, drag: 0.4, wob: 0, spread: 9, glow: 0, lit: false, fly: true,
+  petal: { size: 1.08, tumble: 0.6, per: 0.225, life: [0.9, 1.6], grav: 2, drag: 3, wob: 0.8, spread: 0.6, glow: 0, lit: false,
+    cols: [[1, .75, .85]], glyph: spin("'`.,", 2) },
+  leaf: { size: 1.2, tumble: 0.5, per: 0.18, life: [0.9, 1.6], grav: 2.5, drag: 3, wob: 1, spread: 0.6, glow: 0, lit: false,
+    cols: [[.85, .45, .15]], glyph: spin("&',`", 2) },
+  butterfly: { size: 0, per: 0.045, idle: 0.12, life: [1.6, 2.4], grav: -0.4, drag: 2, wob: 0, spread: 2, glow: 0, lit: false, fly: true,
     cols: [[1, .85, .2], [1, .55, .15], [.4, .8, 1], [.97, .97, .97], [.9, .5, .9]], glyph: (s, t) => (Math.sin(t * 16 + s.ph) > 0 ? g("w") : g("v")) },
-  pollen: { size: 0.5, per: 0.45, life: [0.5, 1.1], grav: -0.6, drag: 2, wob: 1.5, spread: 1.5, glow: 0.15, lit: false,
+  pollen: { shimmer: 7, size: 0.48, per: 0.225, life: [0.4, 0.8], grav: -0.3, drag: 4, wob: 0.3, spread: 0.4, glow: 0.1, lit: false,
     cols: [[1, .95, .35], [.7, 1, .35], [1, .8, .3]], glyph: byAge("*..") },
-  glitter: { size: 0.7, pulse: true, per: 0.6, life: [0.6, 1.3], grav: 3, drag: 2, wob: 0.8, spread: 2.5, glow: 0.2, lit: false,
+  glitter: { shimmer: 10, size: 0.6, pulse: true, per: 0.33, life: [0.4, 0.9], grav: 0.8, drag: 4, wob: 0.2, spread: 0.6, glow: 0.15, lit: false,
     cols: [[1, .85, .45], [.95, .75, .35], [1, .95, .7]], glyph: twinkle("*", ".") },
-  snowflake: { size: 1, per: 0.5, life: [1.5, 3], grav: 2, drag: 2.5, wob: 2.5, spread: 2.5, glow: 0.15, lit: true,
+  snowflake: { shimmer: 5, size: 0.84, per: 0.27, life: [0.9, 1.6], grav: 1, drag: 3, wob: 0.6, spread: 0.6, glow: 0.1, lit: true,
     cols: [[1, 1, 1], [.85, .92, 1]], glyph: (s) => g(s.ph < 2 ? "*" : s.ph < 4 ? "+" : ".") },
-  droplet: { size: 0.9, shrink: true, per: 0.6, life: [0.45, 0.8], grav: 50, drag: 0.3, wob: 0, spread: 2, glow: 0, lit: true,
+  droplet: { size: 0.72, shrink: true, per: 0.3, life: [0.35, 0.6], grav: 20, drag: 1, wob: 0, spread: 0.4, glow: 0, lit: true,
     cols: [[.55, .7, .95], [.7, .82, 1]], glyph: byAge("o,.") },
 };
 const PETALS_DEFAULT: RGB[] = [[1, .75, .85], [1, .9, .95]];
@@ -291,7 +293,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
   function frame(t: number) {
     if (!cols || !rows) return;
     const t0 = performance.now();
-    const dt = Math.min(0.1, lastT ? t - lastT : 0.033); lastT = t;
+    const dt = clamp(lastT ? t - lastT : 0.033, 0, 0.1); lastT = t;
     if (tween) {
       const p = clamp((t0 - tween.start) / tween.dur);
       const e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
@@ -735,24 +737,23 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       } else if (city.flora.ground === "sand") theme = [P.glitter];
       else theme = [P.butterfly, P.pollen];
 
-      const spawn = (p: Part, x: number, y: number, vx: number, vy: number) => {
+      const spawn = (p: Part, x: number, y: number) => {
         if (sparks.length >= 450) return;
         sparks.push({
           x, y, p, age: 0, life: p.life[0] + Math.random() * (p.life[1] - p.life[0]), ph: Math.random() * 6.28,
-          vx: vx * 0.15 + (Math.random() - 0.5) * p.spread * 2, vy: vy * 0.15 + (Math.random() - 0.5) * p.spread,
+          vx: (Math.random() - 0.5) * p.spread * 2, vy: (Math.random() - 0.5) * p.spread,
           c: p.cols[Math.floor(Math.random() * p.cols.length)],
         });
       };
       if (ptr.on && !reduced) {
         const dx = ptr.x - ptr.fx, dy = ptr.y - ptr.fy, dist = Math.hypot(dx, dy * cellA);
-        const vx = dx / dt, vy = dy / dt;
         for (const p of theme) {
-          let k = (carry.get(p) ?? 0) + dist * p.per + (p.idle ?? 0) * dt + ptr.burst * 14 * Math.max(p.per, 0.3);
+          let k = (carry.get(p) ?? 0) + dist * p.per + (p.idle ?? 0) * dt + ptr.burst * 6 * Math.max(p.per, 0.3);
           let made = 0;
-          while (k >= 1 && made < 20) {
+          while (k >= 1 && made < 4) {
             const u = Math.random();
             const resting = dist < 0.2;
-            spawn(p, ptr.fx + dx * u + (resting ? (Math.random() - 0.5) * 6 : 0), ptr.fy + dy * u + (resting ? (Math.random() - 0.5) * 3 : 0), vx, vy);
+            spawn(p, ptr.fx + dx * u + (resting ? (Math.random() - 0.5) * 6 : 0), ptr.fy + dy * u + (resting ? (Math.random() - 0.5) * 3 : 0));
             k--; made++;
           }
           carry.set(p, Math.min(k, 1));
@@ -762,7 +763,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       ptr.burst = 0; ptr.fx = ptr.x; ptr.fy = ptr.y;
 
       // a soft light that follows the pointer when the trail glows
-      const glowing = theme[0].glow >= 0.4;
+      const glowing = theme[0].glow >= 0.3;
       ptr.glow += ((ptr.on && glowing ? clamp(1.4 - ptr.idle / 2) : 0) - ptr.glow) * Math.min(1, dt * 4);
       if (ptr.glow > 0.02) {
         const gc = theme[0].cols[0], R0 = 6, px = Math.round(ptr.x), py = Math.round(ptr.y);
@@ -771,7 +772,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
           if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
           const d = Math.hypot(xx / R0, yy / 3);
           if (d >= 1) continue;
-          const o = (y * cols + x) * 3, k = 0.18 * ptr.glow * (1 - d) * (1 - d) * (0.4 + 0.6 * night);
+          const o = (y * cols + x) * 3, k = 0.07 * ptr.glow * (1 - d) * (1 - d) * (0.4 + 0.6 * night);
           rgb[o] += gc[0] * k; rgb[o + 1] += gc[1] * k; rgb[o + 2] += gc[2] * k;
         }
       }
@@ -790,9 +791,9 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         if (s.age >= s.life || s.x < -3 || s.x > cols + 3 || s.y < -3 || s.y > rows + 3) { sparks[j] = sparks[sparks.length - 1]; sparks.pop(); continue; }
         s.vy += p.grav * dt;
         const d = Math.exp(-p.drag * dt); s.vx *= d; s.vy *= d;
-        if (p.fly) { s.vx += Math.sin(t * 1.7 + s.ph * 5) * 14 * dt; s.vy += Math.cos(t * 2.3 + s.ph * 3) * 8 * dt; }
+        if (p.fly) { s.vx += Math.sin(t * 1.7 + s.ph * 5) * 3 * dt; s.vy += Math.cos(t * 2.3 + s.ph * 3) * 1.5 * dt; }
         s.x += (s.vx + Math.sin(t * 3 + s.ph * 2) * p.wob) * dt; s.y += s.vy * dt;
-        const a = Math.min(1, (1 - s.age / s.life) * 3);
+        const a = 0.95 * Math.pow(1 - s.age / s.life, 1.3) * Math.min(1, s.age * 15);
         const c0 = p.tint ? p.tint(s) : s.c, c = p.lit ? c0 : scale(c0, 0.3 + 0.7 * light);
         const x = Math.round(s.x), y = Math.round(s.y);
         if (!p.size) { // butterfly: a 4x2 sprite that flaps
@@ -806,14 +807,25 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         if (p.pulse) rx *= 0.55 + 0.6 * Math.max(0, Math.sin(t * 5 + s.ph * 3));
         if (p.tumble) rx *= Math.max(0.3, Math.abs(Math.cos(t * p.tumble * Math.PI + s.ph)));
         const ry = Math.max(0.5, p.size / cellA);
-        if (p.glow) halo(x, y, c, p.glow * a * 0.35);
+        if (p.glow) halo(x, y, c, p.glow * a * 0.25);
         const ex = Math.ceil(rx), ey = Math.ceil(ry - 0.5);
+        // shimmering particles re-roll every cell a few times a second, like glints on water
+        const tick = p.shimmer ? Math.floor(t * p.shimmer + s.ph * 7) : 0, seed = Math.floor(s.ph * 1000);
         for (let yy = -ey; yy <= ey; yy++) for (let xx = -ex; xx <= ex; xx++) {
+          if (!xx && !yy) continue;
           const d = (xx / (rx + 0.5)) ** 2 + (yy / (ry + 0.5)) ** 2;
           if (d > 1) continue;
-          if (xx || yy) put(x + xx, y + yy, RAMP[Math.round(5 + 4 * (1 - d))], c, a * (1 - 0.45 * d));
+          if (p.shimmer) {
+            const h = hash(xx * 7 + tick * 31 + seed, yy * 13 + seed);
+            if (h < 0.3) continue;
+            put(x + xx, y + yy, SHIM_G[Math.floor(h * 97) % SHIM_G.length], scale(c, 0.6 + 0.6 * h), a * (1 - 0.35 * d));
+          } else put(x + xx, y + yy, RAMP[Math.round(5 + 4 * (1 - d))], c, a * (1 - 0.45 * d));
         }
-        put(x, y, ex ? G.at : p.glyph(s, t), mix(c, [1, 1, 1], p.lit ? 0.25 : 0), a);
+        const core = mix(c, [1, 1, 1], p.lit ? 0.25 : 0);
+        if (p.shimmer) {
+          const h = hash(tick * 17 + seed, seed);
+          put(x, y, h > 0.55 ? G.star : h > 0.3 ? G.plus : ex ? G.at : G.dot, scale(core, 0.7 + 0.5 * h), a);
+        } else put(x, y, ex ? G.at : p.glyph(s, t), core, a);
       }
     }
 
