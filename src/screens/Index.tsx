@@ -2,6 +2,7 @@
 
 import SiteNav from "@/components/SiteNav";
 import Footer from "@/components/Footer";
+import AsciiScene from "@/components/AsciiScene";
 import HeroSection from "@/components/HeroSection";
 import AboutSection from "@/components/AboutSection";
 import WorkSection from "@/components/WorkSection";
@@ -16,6 +17,7 @@ const Index = () => {
   return (
     <>
       <SiteNav />
+      <AsciiScene />
       <main className={`${pageShellClassName} pb-20 pt-12`}>
         <HeroSection />
         <WorkSection />
