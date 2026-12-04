@@ -12,7 +12,8 @@ export type Renderer = {
   /** cw, ch: cell size in device pixels. */
   setup(cols: number, rows: number, cw: number, ch: number): void;
   /** cells: cols*rows*4 bytes: r, g, b, glyph index. */
-  draw(cells: Uint8Array): void;
+  /** wash: how bright the soft backdrop behind the characters is (0..1 of the cell colour). */
+  draw(cells: Uint8Array, wash?: number): void;
   dispose(): void;
 };
 
@@ -43,13 +44,14 @@ uniform vec2 uCell;
 uniform vec2 uGrid;
 uniform float uRows;
 uniform float uGlyphs;
+uniform float uWashK;
 out vec4 o;
 void main() {
   vec2 px = vec2(gl_FragCoord.x, uRows * uCell.y - gl_FragCoord.y);
   vec2 cell = floor(px / uCell);
   vec2 local = (px - cell * uCell) / uCell;
   vec4 c = texelFetch(uCells, ivec2(cell), 0);
-  vec3 wash = texture(uWash, (px / uCell) / uGrid).rgb * 0.42;
+  vec3 wash = texture(uWash, (px / uCell) / uGrid).rgb * uWashK;
   float gi = floor(c.a * 255.0 + 0.5);
   float a = texture(uAtlas, vec2((gi + local.x) / uGlyphs, local.y)).a;
   vec3 col = min(vec3(1.0), pow(c.rgb, vec3(0.7)) * 1.137);
@@ -95,7 +97,8 @@ function makeGL(canvas: HTMLCanvasElement): Renderer | null {
       gl.uniform2f(U("uCell"), cw, ch); gl.uniform2f(U("uGrid"), cols, rows);
       gl.uniform1f(U("uRows"), canvas.height / ch); gl.uniform1f(U("uGlyphs"), GLYPHS.length);
     },
-    draw(cells) {
+    draw(cells, wash = 0.42) {
+      gl.uniform1f(U("uWashK"), wash);
       gl.activeTexture(gl.TEXTURE0);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, cells);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -117,11 +120,11 @@ function make2D(canvas: HTMLCanvasElement): Renderer {
       ctx.font = `bold ${Math.round(ch * 0.95)}px ui-monospace, Menlo, Consolas, monospace`;
       ctx.textBaseline = "top";
     },
-    draw(cells) {
+    draw(cells, washK = 0.42) {
       const d = img.data;
       for (let i = 0; i < cols * rows; i++) {
         const o = i * 4;
-        d[o] = cells[o] * 0.42; d[o + 1] = cells[o + 1] * 0.42; d[o + 2] = cells[o + 2] * 0.42; d[o + 3] = 255;
+        d[o] = cells[o] * washK; d[o + 1] = cells[o + 1] * washK; d[o + 2] = cells[o + 2] * washK; d[o + 3] = 255;
       }
       wx.putImageData(img, 0, 0);
       ctx.imageSmoothingEnabled = true;
