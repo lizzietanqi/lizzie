@@ -35,6 +35,7 @@ function fbm(x: number, y: number) {
   for (let i = 0; i < 4; i++) { s += a * vnoise(x, y); x *= 2.03; y *= 2.03; a *= 0.5; }
   return s;
 }
+const wrapPi = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const clamp = (x: number, a = 0, b = 1) => (x < a ? a : x > b ? b : x);
 const smooth = (e0: number, e1: number, x: number) => { const t = clamp((x - e0) / (e1 - e0)); return t * t * (3 - 2 * t); };
 const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -136,6 +137,11 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
   // it was, then animates the offset back to the city's real time, so the sun runs
   // backwards to a city that is behind and forwards to one that is ahead.
   let offset = 0;
+  // where the sun and moon were last drawn, and the correction that eases them from
+  // there onto a new city's path (see frame)
+  let shown: { sH: number; sA: number; mH: number; mA: number } | null = null;
+  let pendingBodies: typeof shown = null;
+  let bodyFix: { sH: number; sA: number; mH: number; mA: number; start: number; dur: number } | null = null;
   let tween: { from: number; to: number; start: number; dur: number } | null = null;
   const goTo = (to: number) => {
     if (reduced) { offset = to; tween = null; return; }
@@ -264,7 +270,28 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     const pdx = ptr.x - ptr.fx, pdy = ptr.y - ptr.fy, pMove = pOn ? Math.hypot(pdx, pdy * cellA) : 0;
     if (t0 - tzCheck > 60000) { tzOff = tzOffsetMin(city.tz, Date.now()); tzCheck = t0; }
     const sk = skyAt(vnow, city.lat, city.lon);
-    const sun = sk.sun, moon = sk.moon, alt = sun.alt, morning = sun.H < 0;
+    // Switching city keeps the clock but changes the coordinates, so the new city's
+    // sun and moon sit elsewhere at that moment. Start them where they were shown and
+    // blend onto the new city's path over the trip, so they never jump.
+    if (pendingBodies) {
+      const left = tween ? tween.start + tween.dur - t0 : 0;
+      bodyFix = {
+        sH: wrapPi(pendingBodies.sH - sk.sun.H), sA: pendingBodies.sA - sk.sun.alt,
+        mH: wrapPi(pendingBodies.mH - sk.moon.H), mA: pendingBodies.mA - sk.moon.alt,
+        start: t0, dur: Math.max(900, left),
+      };
+      pendingBodies = null;
+    }
+    let fixK = 0;
+    if (bodyFix) {
+      const p = clamp((t0 - bodyFix.start) / bodyFix.dur);
+      fixK = 1 - p * p * (3 - 2 * p);
+      if (p >= 1) bodyFix = null;
+    }
+    const sun = bodyFix ? { H: wrapPi(sk.sun.H + bodyFix.sH * fixK), alt: sk.sun.alt + bodyFix.sA * fixK } : sk.sun;
+    const moon = bodyFix ? { H: wrapPi(sk.moon.H + bodyFix.mH * fixK), alt: sk.moon.alt + bodyFix.mA * fixK } : sk.moon;
+    shown = { sH: sun.H, sA: sun.alt, mH: moon.H, mA: moon.alt };
+    const alt = sun.alt, morning = sun.H < 0;
     const phase: Phase = alt > 6 ? "day" : alt > -7 ? (morning ? "dawn" : "dusk") : "night";
 
     // season (day of year, flipped for the southern hemisphere)
@@ -870,6 +897,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       tzOff = tzOffsetMin(city.tz, Date.now()); tzCheck = performance.now();
       offset += (oldOff - tzOff) * 60000;   // keep the clock on the old city's time...
       goTo(targetFor(timeMode));            // ...then travel to the new city's
+      if (!reduced && shown) pendingBodies = shown;   // sun and moon start where they were
       buildCity();
       if (!raf) redraw();
     },
