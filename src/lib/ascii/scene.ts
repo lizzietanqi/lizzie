@@ -91,6 +91,9 @@ const G = { dot: g("."), star: g("*"), plus: g("+"), at: g("@"), hash: g("#"), t
 type Leaf = { x: number; y: number; vx: number; vy: number; ground: number; c: RGB; ph: number };
 type Drop = { x: number; y: number; s: number };
 type Lamp = { x: number; top: number };
+// a V at dawn, a few gulls by day, a murmuration at dusk; seconds for one crossing
+type FlockKind = "v" | "day" | "murm";
+const FLOCK_DUR: Record<FlockKind, number> = { v: 32, day: 60, murm: 40 };
 
 const PREVIEW_AT: Record<Phase, (s: { rise: number; noon: number; set: number }) => number> = {
   dawn: (s) => s.rise + 12 * 60000,
@@ -119,6 +122,8 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
   const ruffle = new Map<Tree, { e: number; x: number; y: number }>();
   let ripples: { x: number; y: number; age: number; big: boolean }[] = [], rippleAcc = 0;
   const shyS = new Map<number, { ox: number; oy: number; s: number }>();
+  const flocks: { kind: FlockKind; start: number; dur: number }[] = [];
+  const nextFlock: Record<FlockKind, number> = { v: 0, day: 0, murm: 0 };
   let city = CITIES[0], cityIndex = 0, tzOff = tzOffsetMin(city.tz, Date.now()), tzCheck = 0;
   let timeMode: TimeMode = "live";
   let weather: WeatherState = { kind: "clear", cloud: 0.2, wind: 8, intensity: 0.6, snowDepth: 0 };
@@ -468,7 +473,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         set(i, c, tr.wg[k]);
       }
       // foliage
-      const st = ruffle.get(tr), rr = tr.r * 0.8;
+      const st = ruffle.get(tr), rr = clamp(tr.r * 0.4, 2.5, 8);   // size of the patch the pointer stirs
       for (let k = 0; k < tr.fi.length; k++) {
         const h = tr.fh[k];
         const blossom = h < f.bloom;
@@ -566,6 +571,35 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       }
     }
 
+    // ---------------- on the water: lamp reflections, then the boat. Both are drawn
+    // before the park, so the bank, lamps and every tree in front cover them.
+    const put = (x: number, y: number, glyph: number, c: RGB, k = 1) => {
+      x = Math.round(x); y = Math.round(y);
+      if (x < 0 || y < 0 || x >= cols || y >= rows) return;
+      const i = y * cols + x, o = i * 3;
+      rgb[o] += (c[0] - rgb[o]) * k; rgb[o + 1] += (c[1] - rgb[o + 1]) * k; rgb[o + 2] += (c[2] - rgb[o + 2]) * k; gl[i] = glyph;
+    };
+    const sprite = (x: number, y: number, art: string[], c: RGB) =>
+      art.forEach((line, r) => [...line].forEach((ch, q) => { if (ch !== " ") put(x + q, y + r, GI[ch], c); }));
+    const lampOn = night > 0.25 || cover > 0.85 && light < 0.6;
+    if (lampOn) for (const lp of lamps) {
+      // a lamp's reflection, a broken streak across the water
+      for (let y = nearRow - 1; y > baseRow; y--) {
+        const fade = (y - baseRow) / (nearRow - baseRow);
+        const x = lp.x + Math.round(Math.sin(y * 1.3 + t * 2) * 1.2);
+        if (x < 0 || x >= cols || hash(y, Math.floor(t * 4)) < 0.3) continue;
+        const o = (y * cols + x) * 3, kk = 0.6 * fade * night;
+        rgb[o] += (1 - rgb[o]) * kk; rgb[o + 1] += (0.82 - rgb[o + 1]) * kk; rgb[o + 2] += (0.5 - rgb[o + 2]) * kk; gl[y * cols + x] = G.dash;
+      }
+    }
+    {
+      const cyc = 80, p = (t % cyc) / cyc, bx = (p * 1.3 - 0.15) * cols, by = baseRow + Math.round((nearRow - baseRow) * 0.45);
+      const hull: RGB = mix([.5, .2, .15], sil, night * 0.7), sailC: RGB = mix([.96, .96, .92], sil, night * 0.75);
+      sprite(bx + 4, by - 4, ["|\\", "| \\", "|__\\"], scale(sailC, 0.3 + 0.7 * light + 0.3 * (1 - light) * (1 - night)));
+      sprite(bx, by - 1, ["\\_______/"], hull);
+      if (night > 0.4) put(bx + 4, by - 5, G.star, [1, .85, .45]);
+    }
+
     // ---------------- pass 3: the park in front
     const stone: RGB = scale([.5, .5, .52], 0.25 + 0.75 * light);
     const nearKinds = city.flora.near.map(([kind]) => kind);
@@ -622,7 +656,6 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
 
     // ---------------- pass 4: near trees, lamps, foreground trees
     for (const tr of trees) if (tr.layer === 1) drawTree(tr);
-    const lampOn = night > 0.25 || cover > 0.85 && light < 0.6;
     for (const lp of lamps) {
       for (let y = lp.top + 1; y < nearRow + 1; y++) set(y * cols + lp.x, scale(stone, 0.6), G.pipe);
       set(lp.top * cols + lp.x, lampOn ? [1, .86, .55] : scale(stone, 0.8), lampOn ? G.at : G.o);
@@ -636,27 +669,11 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
             rgb[o] += (1 - rgb[o]) * kk; rgb[o + 1] += (0.8 - rgb[o + 1]) * kk * 0.9; rgb[o + 2] += (0.5 - rgb[o + 2]) * kk * 0.6;
           }
         }
-        // its reflection, a broken streak across the water
-        for (let y = nearRow - 1; y > baseRow; y--) {
-          const fade = (y - baseRow) / (nearRow - baseRow);
-          const x = lp.x + Math.round(Math.sin(y * 1.3 + t * 2) * 1.2);
-          if (x < 0 || x >= cols || hash(y, Math.floor(t * 4)) < 0.3) continue;
-          const o = (y * cols + x) * 3, kk = 0.6 * fade * night;
-          rgb[o] += (1 - rgb[o]) * kk; rgb[o + 1] += (0.82 - rgb[o + 1]) * kk; rgb[o + 2] += (0.5 - rgb[o + 2]) * kk; gl[y * cols + x] = G.dash;
-        }
       }
     }
     for (const tr of trees) if (tr.layer === 2) drawTree(tr);
 
     // ---------------- things that move
-    const put = (x: number, y: number, glyph: number, c: RGB, k = 1) => {
-      x = Math.round(x); y = Math.round(y);
-      if (x < 0 || y < 0 || x >= cols || y >= rows) return;
-      const i = y * cols + x, o = i * 3;
-      rgb[o] += (c[0] - rgb[o]) * k; rgb[o + 1] += (c[1] - rgb[o + 1]) * k; rgb[o + 2] += (c[2] - rgb[o + 2]) * k; gl[i] = glyph;
-    };
-    const sprite = (x: number, y: number, art: string[], c: RGB) =>
-      art.forEach((line, r) => [...line].forEach((ch, q) => { if (ch !== " ") put(x + q, y + r, GI[ch], c); }));
     const birdC = mix(sil, [.05, .05, .08], 0.5);
     const calm = !wet && wk !== "snow";
     // birds near the pointer flap harder and veer up and away, then drift back
@@ -677,19 +694,26 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       sprite(x + st.ox - 1, y + st.oy, [Math.sin(ph + st.s * t * 28) > 0 ? "\\v/" : "_v_"], c);
     };
 
-    if (calm && phase === "dawn") {
-      const p = (t / 32) % 1, lx = (p * 1.4 - 0.2) * cols, ly = rows * (0.22 + 0.02 * Math.sin(t * 0.7));
-      for (let b = 0; b < 11; b++) { const k = Math.ceil(b / 2), side = b % 2 ? 1 : -1; bird(100 + b, lx - k * 4, ly + side * k * 1.3, t * 9 + b, birdC); }
-    }
-    if (calm && phase === "day") {
-      for (let b = 0; b < 5; b++) {
-        const bx = (((t * 0.016 + b * 0.27) % 1.3) - 0.15) * cols, by = rows * (0.14 + 0.08 * b / 5 + 0.03 * Math.sin(t * 0.4 + b * 2));
-        bird(200 + b, bx, by, t * 6 + b * 3, mix(birdC, [.95, .95, .95], 0.55));
+    // birds: each flock flies one whole pass, in from one edge and out the other. The
+    // time of day only decides which kind may set off next; a flock already in the air
+    // finishes its crossing, and none set off while the clock is travelling.
+    const want: FlockKind | null = !calm || tween ? null : phase === "dawn" ? "v" : phase === "day" ? "day" : phase === "dusk" ? "murm" : null;
+    if (want && !flocks.some((f) => f.kind === want) && t >= nextFlock[want]) flocks.push({ kind: want, start: t, dur: FLOCK_DUR[want] });
+    for (let j = flocks.length - 1; j >= 0; j--) {
+      const fk = flocks[j], p = (t - fk.start) / fk.dur;
+      if (p >= 1 || p < 0) { nextFlock[fk.kind] = t + 6 + Math.random() * 14; flocks.splice(j, 1); continue; }
+      if (fk.kind === "v") {
+        const lx = -4 + p * (cols + 30), ly = rows * (0.22 + 0.02 * Math.sin(t * 0.7));
+        for (let b = 0; b < 11; b++) { const k = Math.ceil(b / 2), side = b % 2 ? 1 : -1; bird(100 + b, lx - k * 4, ly + side * k * 1.3, t * 9 + b, birdC); }
+      } else if (fk.kind === "day") {
+        for (let b = 0; b < 5; b++) {
+          const bx = -6 - b * 9 + p * (cols + 60), by = rows * (0.14 + 0.08 * b / 5 + 0.03 * Math.sin(t * 0.4 + b * 2));
+          bird(200 + b, bx, by, t * 6 + b * 3, mix(birdC, [.95, .95, .95], 0.55));
+        }
+      } else {
+        const fx = cols + 30 - p * (cols + 60), fy = rows * (0.28 + 0.04 * Math.sin(t * 0.3));
+        for (let b = 0; b < 22; b++) bird(300 + b, fx + (fbm(b * 1.7, t * 0.15) - 0.5) * 50, fy + (fbm(b * 2.3 + 9, t * 0.15) - 0.5) * 16, t * 10 + b, birdC);
       }
-    }
-    if (calm && phase === "dusk") {
-      const p = (t / 40) % 1, fx = (1.2 - p * 1.4) * cols, fy = rows * (0.28 + 0.04 * Math.sin(t * 0.3));
-      for (let b = 0; b < 22; b++) bird(300 + b, fx + (fbm(b * 1.7, t * 0.15) - 0.5) * 50, fy + (fbm(b * 2.3 + 9, t * 0.15) - 0.5) * 16, t * 10 + b, birdC);
     }
     if (phase === "night" && starVis > 0.4) {
       const cyc = 13, p = (t % cyc) / cyc, sd = Math.floor(t / cyc);
@@ -697,26 +721,6 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         const x0 = hash(sd, 1) * cols * 0.8 + cols * 0.1, y0 = hash(sd, 2) * rows * 0.25, len = (p / 0.12) * 24;
         for (let j = 0; j < 12; j++) put(x0 + (len - j) * 1.6, y0 + (len - j) * 0.6, j ? G.dash : G.star, [1, 1, .9], 1 - j / 12);
       }
-    }
-    {
-      const cyc = 47, p = (t % cyc) / cyc;
-      if (p < 0.45) {
-        const px0 = (1.1 - (p / 0.45) * 1.2) * cols, py0 = rows * 0.09;
-        if (night > 0.5) {
-          put(px0, py0, G.dot, [1, 1, 1], 0.8);
-          if (Math.sin(t * 6) > 0.5) { put(px0 - 1, py0, G.star, [1, .2, .2]); put(px0 + 1, py0, G.star, [.2, 1, .3]); }
-        } else {
-          sprite(px0 - 2, py0 - 1, [" _|", "=-o-"], scale(sil, 0.6));
-          if (cover < 0.6) for (let j = 3; j < 45; j++) put(px0 + j, py0, G.eq, [1, 1, 1], 0.5 * (1 - j / 45) * light);
-        }
-      }
-    }
-    {
-      const cyc = 80, p = (t % cyc) / cyc, bx = (p * 1.3 - 0.15) * cols, by = baseRow + Math.round((nearRow - baseRow) * 0.45);
-      const hull: RGB = mix([.5, .2, .15], sil, night * 0.7), sailC: RGB = mix([.96, .96, .92], sil, night * 0.75);
-      sprite(bx + 4, by - 4, ["|\\", "| \\", "|__\\"], scale(sailC, 0.3 + 0.7 * light + 0.3 * (1 - light) * (1 - night)));
-      sprite(bx, by - 1, ["\\_______/"], hull);
-      if (night > 0.4) put(bx + 4, by - 5, G.star, [1, .85, .45]);
     }
 
     // falling leaves and petals
