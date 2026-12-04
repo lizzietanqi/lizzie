@@ -47,9 +47,9 @@ function hsv(h: number, s: number, v: number): RGB {
 // ---------------------------------------------------------------- colour by sun height
 const ALTS = [-18, -8, -2, 4, 12, 25];
 const K = {
-  skyT: [[.02, .03, .09], [.06, .07, .2], [.15, .15, .38], [.22, .3, .6], [.22, .42, .82], [.2, .45, .86]] as RGB[],
-  skyHdawn: [[.06, .08, .17], [.25, .22, .42], [.95, .55, .5], [1, .78, .6], [.8, .86, .92], [.68, .84, .95]] as RGB[],
-  skyHdusk: [[.06, .08, .17], [.3, .18, .38], [1, .45, .25], [1, .66, .38], [.85, .84, .8], [.68, .84, .95]] as RGB[],
+  skyT: [[.02, .03, .09], [.06, .07, .2], [.15, .15, .38], [.22, .32, .64], [.2, .5, .92], [.16, .56, 1]] as RGB[],
+  skyHdawn: [[.06, .08, .17], [.25, .22, .42], [.95, .55, .5], [1, .78, .6], [.78, .9, 1], [.6, .85, 1]] as RGB[],
+  skyHdusk: [[.06, .08, .17], [.3, .18, .38], [1, .45, .25], [1, .66, .38], [.86, .88, .9], [.6, .85, 1]] as RGB[],
   sun: [[1, .45, .2], [1, .45, .2], [1, .5, .25], [1, .75, .45], [1, .92, .78], [1, .97, .88]] as RGB[],
   sil: [[.03, .04, .07], [.06, .06, .12], [.14, .1, .18], [.24, .2, .28], [.33, .37, .45], [.4, .45, .52]] as RGB[],
   light: [.12, .22, .45, .7, .9, 1],
@@ -69,8 +69,15 @@ function keyN(arr: number[], alt: number): number {
 const BASE = 0.6;          // skyline meets the water
 const NEAR = 0.8;          // water meets the park in front
 const HF = BASE / 0.74;    // skylines were designed for a base at 0.74
+// facade colours for the ordinary buildings, so the skyline reads as a city of
+// painted walls rather than one grey mass (and never as the water below it)
+const FACADES: RGB[] = [
+  [.8, .44, .32], [.88, .74, .5], [.32, .62, .62], [.82, .54, .58], [.46, .54, .76],
+  [.88, .66, .3], [.56, .68, .5], [.64, .56, .78], [.92, .86, .74], [.66, .32, .27],
+];
 const LEVELS: [number, number][] = [[4, 6], [5, 7.5], [6, 9], [8, 12]]; // cell size in CSS px, densest first
 const MAX_CELLS = 36000;
+const SAT = 1.25;          // colour boost applied to every cell
 
 const g = (c: string) => GI[c];
 const RAMP = [...".,:-=+*#%@"].map(g);
@@ -101,7 +108,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
   let level = R.kind === "gl" ? 0 : 3;
   let cols = 0, rows = 0, W = 0, H = 0, A = 1, cellA = 1.5, baseRow = 0, nearRow = 0, promH = 2;
   let n = 0;
-  let mat = new Uint8Array(0), win = new Uint8Array(0), lit = new Uint8Array(0), face = new Int8Array(0);
+  let bid = new Uint8Array(0), mat = new Uint8Array(0), win = new Uint8Array(0), lit = new Uint8Array(0), face = new Int8Array(0);
   let rgb = new Float32Array(0), gl = new Uint8Array(0), out = new Uint8Array(0);
   let cloudF = new Float32Array(0), cW = 0, cH = 0, frameNo = 0;
   let trees: Tree[] = [], lamps: Lamp[] = [];
@@ -156,7 +163,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     city.draw(makeKit(maskX, cols, rows, baseRow, unitX, S, xs, hash));
     const d = maskX.getImageData(0, 0, cols, rows).data;
     mat = new Uint8Array(n); win = new Uint8Array(n); lit = new Uint8Array(n); face = new Int8Array(n);
-    const bid = new Uint8Array(n);
+    bid = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       if (d[i * 4 + 3] < 110) continue;
       mat[i] = Math.min(7, Math.round(d[i * 4] / 32));
@@ -282,13 +289,14 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     const light = keyN(K.light, alt);
     const night = smooth(0.5, 0.15, light);
     const grey = scale([.56, .58, .62], 0.2 + 0.8 * light);
-    skyT = mix(skyT, scale(grey, 0.8), cover * 0.75);
-    skyH = mix(skyH, grey, cover * 0.7);
-    sil = mix(sil, scale(grey, 0.6), cover * 0.25);
-    const glowH = smooth(-2, -12, alt) * (0.6 + 0.6 * cover);
+    const dull = smooth(0.3, 1, cover);   // a few clouds leave the sky blue; only heavy cover greys it
+    skyT = mix(skyT, scale(grey, 0.8), dull * 0.75);
+    skyH = mix(skyH, grey, dull * 0.7);
+    sil = mix(sil, scale(grey, 0.6), dull * 0.25);
+    const glowH = smooth(-2, -12, alt) * (0.6 + 0.6 * dull);
     skyH = mix(skyH, [.32, .22, .2], glowH * 0.45);
-    const sunVis = 1 - cover * 0.85, starVis = 1 - cover;
-    const ss = smooth(-1, 8, alt) * (1 - cover * 0.85);          // how hard the sunlight (and shadows) are
+    const sunVis = 1 - dull * 0.85, starVis = 1 - cover;
+    const ss = smooth(-1, 8, alt) * (1 - dull * 0.85);          // how hard the sunlight (and shadows) are
     const lowSun = smooth(25, 3, alt);
     const snowCover = clamp(Math.max(weather.snowDepth * 25, wk === "snow" ? 0.75 : 0));
     const windAmp = clamp(weather.wind / 22, 0.25, 1.6);
@@ -312,7 +320,10 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     const su = toU(sun.H), sv = toV(sun.alt), mu = toU(moon.H), mv = toV(moon.alt);
     const moonSide = (sk.el < Math.PI ? 1 : -1) * (city.lat < 0 ? -1 : 1);
     const moonPh = sk.el < Math.PI ? sk.el : 2 * Math.PI - sk.el;
-    const sunR = 0.04, moonR = 0.03;
+    const sunR = 0.034, moonR = 0.03;
+    // high sun: a soft golden disc rather than a white glare; low sun stays orange
+    const discC = scale(mix(sunC, [1, .78, .36], 0.4 * (1 - lowSun) + 0.1), 0.9);
+    const haloC = mix(sunC, [1, .84, .55], 0.5);
 
     const localMin = Math.floor(((vnow / 60000) + tzOff) % 60);
     const sparkle = city.id === "paris" && night > 0.5 && localMin < 5;
@@ -335,8 +346,13 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       }
     }
     const dayCloud = mix(mix(skyH, [1, 1, 1], 0.55), sunC, 0.35 * smooth(15, 0, alt) * (1 - night));
-    const cloudC = mix(mix(mix(dayCloud, scale(grey, 0.85), cover * 0.7), mix(skyT, [.18, .19, .24], 0.6), night * 0.75), [.9, .9, 1], fl * 0.6);
+    const cloudC = mix(mix(mix(dayCloud, scale(grey, 0.85), dull * 0.7), mix(skyT, [.18, .19, .24], 0.6), night * 0.75), [.9, .9, 1], fl * 0.6);
 
+    // each building gets its own wall colour, greyed a little under cloud
+    const facade = (i: number): RGB => {
+      const c = FACADES[(bid[i] * 7 + cityIndex * 3 + (mat[i] === M_FAR ? 5 : 0)) % FACADES.length];
+      return dull > 0 ? mix(c, [.6, .62, .66], dull * 0.45) : c;
+    };
     const set = (i: number, c: RGB, glyph: number) => { const o = i * 3; rgb[o] = c[0]; rgb[o + 1] = c[1]; rgb[o + 2] = c[2]; gl[i] = glyph; };
     const air = (c: RGB) => AIR[Math.min(4, Math.floor((0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) * 5))];
 
@@ -351,8 +367,8 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         const m = mat[i];
         if (m) {
           switch (m) {
-            case M_FAR: col = mix(skyH, sil, 0.45 + 0.35 * night); break;
-            case M_MID: col = mix(skyH, sil, 0.72 + 0.2 * night); break;
+            case M_FAR: col = mix(mix(scale(facade(i), 0.3 + 0.7 * light), skyH, 0.42), sil, 0.2 + 0.6 * night); break;
+            case M_MID: col = mix(mix(scale(facade(i), 0.3 + 0.7 * light), skyH, 0.1), sil, 0.12 + 0.75 * night); break;
             case M_PAINT: col = mix(scale([.82, .3, .17], 0.25 + 0.75 * light), sil, night * 0.5); break;
             case M_WHITE: col = mix(scale([.94, .93, .88], 0.3 + 0.7 * light), skyH, 0.1); break;
             case M_STEEL: col = mix(mix(scale([.7, .75, .82], 0.25 + 0.75 * light), skyH, 0.25), [.72, .76, .86], night * 0.55); break;
@@ -364,10 +380,10 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
           let sunFace = false;
           if (f && ss > 0.02) {
             sunFace = su < u ? f < 0 : f > 0;
-            col = scale(col, sunFace ? 1 + 0.32 * ss : 1 - 0.52 * ss);
-            if (sunFace && (m === M_STEEL || m === M_WHITE || m === M_GOLD)) col = mix(col, sunC, 0.35 * ss * lowSun);
+            col = scale(col, sunFace ? 1 + 0.16 * ss : 1 - 0.5 * ss);
+            if (sunFace) col = mix(col, sunC, (m === M_STEEL || m === M_WHITE || m === M_GOLD ? 0.3 : 0.18) * ss * lowSun);
           }
-          col = mix(col, sil, backlit * (m <= M_MID ? 0.5 : sunFace ? 0.3 : 0.62));
+          col = mix(col, sil, backlit * (m <= M_MID ? 0.36 : sunFace ? 0.3 : 0.62));
           gg = MAT_G[m];
           if (win[i] && (x & 1) === 0 && (y & 1) === 1) {
             const hw = hash(x + cityIndex * 977, y);
@@ -387,7 +403,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
         } else {
           col = skyRow;
           const ds = Math.hypot((u - su) * A, v - sv);
-          if (sun.alt > -4) col = mix(col, sunC, clamp(Math.exp(-ds * 5) * 0.75 * sunVis));
+          if (sun.alt > -4) col = mix(col, haloC, clamp(Math.exp(-ds * 9) * (0.32 + 0.3 * lowSun) * sunVis));
           const dm = Math.hypot((u - mu) * A, v - mv);
           if (moon.alt > -2) col = mix(col, [.85, .88, 1], clamp(Math.exp(-dm * 11) * 0.3 * night * starVis));
           const h = hash(x, y);
@@ -395,7 +411,7 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
             const tw = 0.55 + 0.45 * Math.sin(t * (1 + h * 4) + h * 99);
             col = mix(col, [1, 1, 1], night * tw * starVis); gg = h > 0.998 ? G.plus : G.star;
           }
-          if (sun.alt > -1 && ds < sunR) { col = mix(col, mix(sunC, [1, 1, 1], 0.45), sunVis); gg = G.at; }
+          if (sun.alt > -1 && ds < sunR) { col = mix(col, discC, sunVis * (ds < sunR * 0.6 ? 0.95 : 0.75)); gg = ds < sunR * 0.6 ? G.at : G.o; }
           if (moon.alt > -1 && dm < moonR) {
             const lx = ((u - mu) * A) / moonR, ly = (v - mv) / moonR;
             const lz = Math.sqrt(Math.max(0, 1 - lx * lx - ly * ly));
@@ -484,25 +500,33 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
 
     // ---------------- pass 2: water, mirroring what is above it
     const glitter = sun.alt > -1 && sunVis > 0.2;
+    const waterC: RGB = mix(mix([.03, .07, .16], [.06, .5, .74], light), [.2, .18, .3], 0.35 * smooth(15, 2, alt) * (1 - night));
+    const crestC: RGB = mix([.3, .4, .6], [.7, .92, 1], light);
     for (let y = baseRow; y < nearRow; y++) {
       const depth = (y - baseRow) / Math.max(1, nearRow - baseRow);
       const v = (y + 0.5) / rows;
-      const base: RGB = mix(mix(skyH, skyT, 0.4), scale(sil, 0.7), 0.3 + 0.35 * depth);
+      // its own deep teal by day, navy at night, catching a little of the horizon colour
+      let base: RGB = mix(mix(waterC, skyH, (0.22 + 0.3 * lowSun * (1 - night)) * (1 - depth * 0.8)), scale(waterC, 0.62), depth * 0.7);
+      if (dull > 0) base = mix(base, scale(grey, 0.75), dull * 0.35);
       const my = 2 * baseRow - y - 1;
       for (let x = 0; x < cols; x++) {
         const i = y * cols + x;
         const wob = Math.round(Math.sin(y * 0.9 + t * 1.6) * (1 + depth * 2) * windAmp + (vnoise(x * 0.3, y * 0.8 + t) - 0.5) * 2);
         const mx = Math.min(cols - 1, Math.max(0, x + wob));
         let col = base;
-        if (my >= 0) { const j = (my * cols + mx) * 3; col = mix(base, [rgb[j], rgb[j + 1], rgb[j + 2]], 0.62 * (1 - depth * 0.5)); }
+        if (my >= 0) {
+          // reflections are tinted by the water and broken up by the waves
+          const j = (my * cols + mx) * 3;
+          col = mix(base, [rgb[j] * 0.7, rgb[j + 1] * 0.86, rgb[j + 2]], 0.46 * (1 - depth * 0.55));
+        }
         const u = (x + 0.5) / cols;
         const w = vnoise(u * 34 + t * 0.3, v * 90 - t * 0.9);
         let gg = w > 0.68 ? G.tilde : w > 0.45 ? G.dash : -1;
         if (glitter) {
-          const path = Math.exp(-(((u - su) * A) ** 2) / (0.0004 + 0.01 * depth)) * (0.3 + 0.7 * lowSun) * sunVis;
-          if (path > 0.05) { const sp = vnoise(u * 80 + t * 2, v * 170 - t); col = mix(col, sunC, path * (0.25 + (sp > 0.6 ? 0.75 : 0))); if (sp > 0.6 && path > 0.3) gg = G.dash; }
+          const path = Math.exp(-(((u - su) * A) ** 2) / (0.0004 + 0.01 * depth)) * (0.18 + 0.82 * lowSun) * sunVis;
+          if (path > 0.05) { const sp = vnoise(u * 80 + t * 2, v * 170 - t); col = mix(col, haloC, path * (0.2 + (sp > 0.6 ? 0.6 : 0))); if (sp > 0.6 && path > 0.3) gg = G.dash; }
         }
-        if (w > 0.8) col = mix(col, [1, 1, 1], 0.08);
+        if (w > 0.68) col = mix(col, crestC, w > 0.8 ? 0.22 : 0.1);
         if (wet && hash(x + Math.floor(t * 7) * 13, y) > 0.985) { gg = Math.random() < 0.5 ? G.o : G.dot; col = mix(col, [.8, .85, .95], 0.3); }
         const f2 = Math.max(fog * 0.8, mist * (1 - depth * 0.6));
         if (f2 > 0) col = mix(col, fogC, clamp(f2));
@@ -768,9 +792,10 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
     // ---------------- hand over to the GPU
     for (let i = 0; i < n; i++) {
       const o = i * 3, q = i * 4;
-      out[q] = clamp(rgb[o]) * 255; out[q + 1] = clamp(rgb[o + 1]) * 255; out[q + 2] = clamp(rgb[o + 2]) * 255; out[q + 3] = gl[i];
+      const r = rgb[o], gg = rgb[o + 1], b = rgb[o + 2], l = 0.3 * r + 0.59 * gg + 0.11 * b;
+      out[q] = clamp(l + (r - l) * SAT) * 255; out[q + 1] = clamp(l + (gg - l) * SAT) * 255; out[q + 2] = clamp(l + (b - l) * SAT) * 255; out[q + 3] = gl[i];
     }
-    R.draw(out);
+    R.draw(out, 0.42 + 0.36 * smooth(0.35, 1, light) * (1 - dull * 0.4));
 
     const ms = performance.now() - t0;
     emaMs = emaMs ? emaMs * 0.95 + ms * 0.05 : ms;

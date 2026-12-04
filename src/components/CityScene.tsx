@@ -104,8 +104,11 @@ const CityScene = () => {
     let w: WeatherState;
     if (weatherMode !== "live") w = { kind: weatherMode, ...PRESETS[weatherMode] };
     else if (live && liveDesc) {
-      const kind = liveDesc.kind === "clear" && live.cloud > 60 ? "cloudy" : liveDesc.kind;
-      w = { kind, cloud: live.cloud / 100, wind: live.wind, intensity: liveDesc.intensity, snowDepth: live.snow };
+      // cloud_cover counts every layer, so it runs high even on bright days; for
+      // clear-to-partly-cloudy codes keep it low enough that the sky stays blue
+      const cap = live.code <= 2 ? [0.2, 0.35, 0.55][live.code] : 1;
+      const kind = liveDesc.kind === "clear" && live.cloud > 60 && live.code > 1 ? "cloudy" : liveDesc.kind;
+      w = { kind, cloud: Math.min(live.cloud / 100, cap), wind: live.wind, intensity: liveDesc.intensity, snowDepth: live.snow };
     } else w = { kind: "clear", ...PRESETS.clear };
     controls.current?.setWeather(w);
   }, [weatherMode, live, liveDesc?.kind, liveDesc?.intensity]); // eslint-disable-line react-hooks/exhaustive-deps
