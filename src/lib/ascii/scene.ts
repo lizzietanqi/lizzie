@@ -795,7 +795,9 @@ export function startScene(canvas: HTMLCanvasElement, onInfo?: (i: SceneInfo) =>
       const r = rgb[o], gg = rgb[o + 1], b = rgb[o + 2], l = 0.3 * r + 0.59 * gg + 0.11 * b;
       out[q] = clamp(l + (r - l) * SAT) * 255; out[q + 1] = clamp(l + (gg - l) * SAT) * 255; out[q + 2] = clamp(l + (b - l) * SAT) * 255; out[q + 3] = gl[i];
     }
-    R.draw(out, 0.42 + 0.36 * smooth(0.35, 1, light) * (1 - dull * 0.4));
+    // by day the backdrop is brighter and sharp-edged; at night it stays a soft glow
+    const dayK = smooth(0.35, 1, light);
+    R.draw(out, 0.42 + 0.3 * dayK * (1 - dull * 0.4), dayK);
 
     const ms = performance.now() - t0;
     emaMs = emaMs ? emaMs * 0.95 + ms * 0.05 : ms;
